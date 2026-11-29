@@ -20,6 +20,10 @@ import javax.crypto.spec.SecretKeySpec;
  * and every 25 s otherwise (WARP sits behind carrier NAT). Cookie replies (sent by a peer under
  * load) are not handled; the handshake is simply retried. No pre-shared key.
  *
+ * WARP answers part of the flows to its address with ICMP port unreachable, a new choice per source
+ * port (most of them on the maintainer's mobile network). A socket error therefore retries the
+ * handshake at once on a new socket, at most one initiation per 250 ms, instead of after 5 s.
+ *
  * Three threads: tunnel to UDP (encrypt), UDP to tunnel (decrypt, handshake responses) and a timer.
  * Packets read from the tunnel while there is no session are queued until the handshake completes.
  */
@@ -48,6 +52,8 @@ final class WireGuard {
     private static final long REKEY_AFTER_MS = 120_000;
     private static final long REJECT_AFTER_MS = 180_000;
     private static final long REKEY_TIMEOUT_MS = 5_000;
+    /** About the time an ICMP error takes to come back, so a refused handshake is retried at once. */
+    private static final long MIN_INITIATION_INTERVAL_MS = 250;
     private static final long KEEPALIVE_MS = 10_000;
     private static final long PERSISTENT_KEEPALIVE_MS = 25_000;
     private static final int MAX_QUEUED = 256;
@@ -71,7 +77,10 @@ final class WireGuard {
     private volatile long lastSentMs;
     private volatile long lastReceivedMs;
     private volatile long handshakes;
+    private volatile long startedMs;
     private long lastTimestamp;
+    private long lastInitiationMs;
+    private int initiations;
     private Handshake pending;
     private final ArrayDeque<byte[]> queue = new ArrayDeque<>();
     private final Object sendLock = new Object();
@@ -94,6 +103,7 @@ final class WireGuard {
 
     void start() throws IOException {
         running = true;
+        startedMs = System.currentTimeMillis();
         channel = socket.open(peer);
         threads = new Thread[]{
                 new Thread(this::outbound, "TR-WARP-out"),
@@ -165,7 +175,7 @@ final class WireGuard {
                 n = ch.read(bb);
             } catch (IOException ex) {
                 if (!running) return;
-                reopen(ch);
+                reopen(ch, ex);
                 continue;
             }
             if (n < 4) continue;
@@ -279,6 +289,9 @@ final class WireGuard {
         synchronized (this) {
             long now = System.currentTimeMillis();
             if (!force && pending != null && now - pending.sentMs < REKEY_TIMEOUT_MS) return;
+            if (!force && now - lastInitiationMs < MIN_INITIATION_INTERVAL_MS) return;
+            lastInitiationMs = now;
+            initiations++;
             Handshake hs = new Handshake();
             hs.localIndex = random.nextInt();
             hs.ephemeral = X25519.generatePrivateKey();
@@ -344,7 +357,10 @@ final class WireGuard {
             previous = current;
             current = session;
             handshakes++;
-            if (handshakes == 1) Log.i("WARP: connected to " + peer + ", handshake " + rtt + " ms");
+            if (handshakes == 1) {
+                Log.i("WARP: connected to " + peer + " at handshake " + initiations + ", "
+                        + (System.currentTimeMillis() - startedMs) + " ms after start (last handshake " + rtt + " ms)");
+            }
         }
         // The responder can only use the session after our first data packet: flush what queued
         // up during the handshake, or send a keepalive.
@@ -385,19 +401,21 @@ final class WireGuard {
             lastSentMs = System.currentTimeMillis();
         } catch (IOException ex) {
             // Typically the network changed; the next packet goes out on a new socket.
-            if (running) reopen(ch);
+            if (running) reopen(ch, ex);
         }
     }
 
-    private synchronized void reopen(DatagramChannel failed) {
+    /** Replaces a failed socket and lets the next handshake go out at once. */
+    private synchronized void reopen(DatagramChannel failed, IOException cause) {
         if (!running || channel != failed) return;
+        pending = null;
         try {
             failed.close();
         } catch (IOException ignored) {
         }
         try {
             channel = socket.open(peer);
-            Log.i("WARP: socket reopened");
+            Log.d("WARP: socket reopened after " + cause);
         } catch (IOException ex) {
             Log.e("WARP: socket reopen failure", ex);
             try {
