@@ -2,6 +2,7 @@ package app.threadripper.extension.youtube;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.net.PortUnreachableException;
 import java.nio.ByteBuffer;
 import java.nio.channels.DatagramChannel;
 import java.security.GeneralSecurityException;
@@ -21,8 +22,10 @@ import javax.crypto.spec.SecretKeySpec;
  * load) are not handled; the handshake is simply retried. No pre-shared key.
  *
  * WARP answers part of the flows to its address with ICMP port unreachable, a new choice per source
- * port (most of them on the maintainer's mobile network). A socket error therefore retries the
- * handshake at once on a new socket, at most one initiation per 250 ms, instead of after 5 s.
+ * port (most of them on the maintainer's mobile network). Without a session, such a refusal resends
+ * the handshake on a new socket the moment it arrives; it comes back a round trip after the
+ * initiation, so this cannot spin. Other socket errors (a local send failure while offline is
+ * instant) move to a new socket and leave the retry to the next initiation, at most one per 250 ms.
  *
  * Three threads: tunnel to UDP (encrypt), UDP to tunnel (decrypt, handshake responses) and a timer.
  * Packets read from the tunnel while there is no session are queued until the handshake completes.
@@ -52,7 +55,7 @@ final class WireGuard {
     private static final long REKEY_AFTER_MS = 120_000;
     private static final long REJECT_AFTER_MS = 180_000;
     private static final long REKEY_TIMEOUT_MS = 5_000;
-    /** About the time an ICMP error takes to come back, so a refused handshake is retried at once. */
+    /** Floor between initiations, except right after a refusal. */
     private static final long MIN_INITIATION_INTERVAL_MS = 250;
     private static final long KEEPALIVE_MS = 10_000;
     private static final long PERSISTENT_KEEPALIVE_MS = 25_000;
@@ -176,6 +179,13 @@ final class WireGuard {
             } catch (IOException ex) {
                 if (!running) return;
                 reopen(ch, ex);
+                if (ex instanceof PortUnreachableException && current == null) {
+                    try {
+                        initiate(true);
+                    } catch (Exception e) {
+                        Log.e("WARP: handshake retry failure", e);
+                    }
+                }
                 continue;
             }
             if (n < 4) continue;
