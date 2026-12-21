@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
  *   would make the player wait for all concurrent chunks before the first one completes).
  */
 final class Session {
-    /** No byte for this long on an active request: cancel and resume elsewhere. */
+    /** General no-progress timeout for any active request. */
     private static final long STALL_MS = 6000;
     /** How long open() waits for the first response before giving the request back to the app. */
     private static final long FIRST_RESPONSE_MS = 10000;
@@ -63,6 +63,7 @@ final class Session {
     private final long start;
     private final long length;
     private final int threads;
+    private final int earlyRetryMs;
     private final int window;
     private final Chunk[] chunks;
 
@@ -71,6 +72,8 @@ final class Session {
     private int active;
     private int readChunk;
     private int readOffset;
+    /** Time open() or read() started waiting for the current chunk. -1 between reads. */
+    private long waitingSince = -1;
     private boolean closed;
     private IOException failure;
     /** Validated response of chunk zero, or -1 on failure without an HTTP error. 0 = not yet known. */
@@ -91,6 +94,7 @@ final class Session {
         this.start = start;
         this.length = length;
         this.threads = config.threads;
+        this.earlyRetryMs = config.earlyRetryMs;
         this.window = config.threads * 2;
         int count = (int) ((length + config.chunkBytes - 1) / config.chunkBytes);
         chunks = new Chunk[count];
@@ -111,8 +115,10 @@ final class Session {
         synchronized (this) {
             checkCancelled();
             startMore();
-            watchdog = WATCHDOG.scheduleWithFixedDelay(this::checkStalls, 1, 1, TimeUnit.SECONDS);
-            long deadline = SystemClock.elapsedRealtime() + FIRST_RESPONSE_MS;
+            int tickMs = earlyRetryMs > 0 && threads > 1 ? 250 : 1000;
+            watchdog = WATCHDOG.scheduleWithFixedDelay(this::checkStalls, tickMs, tickMs, TimeUnit.MILLISECONDS);
+            waitingSince = SystemClock.elapsedRealtime();
+            long deadline = waitingSince + FIRST_RESPONSE_MS;
             try {
                 while (!closed && firstStatus == 0) {
                     long left = deadline - SystemClock.elapsedRealtime();
@@ -124,6 +130,7 @@ final class Session {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
+            waitingSince = -1;
             checkCancelled();
             if (firstStatus >= 200 && firstStatus < 300) return true;
         }
@@ -142,6 +149,7 @@ final class Session {
                 Chunk c = chunks[readChunk];
                 int available = c.filled - readOffset;
                 if (available > 0) {
+                    waitingSince = -1;
                     int n = Math.min(length, available);
                     System.arraycopy(c.data, readOffset, buffer, offset, n);
                     readOffset += n;
@@ -156,6 +164,7 @@ final class Session {
                 }
                 // A later chunk's failure only matters once this chunk can make no more progress.
                 if (failure != null && c.request == null && !c.done) throw failure;
+                if (waitingSince < 0) waitingSince = SystemClock.elapsedRealtime();
                 try {
                     wait(1000);
                 } catch (InterruptedException ex) {
@@ -297,9 +306,35 @@ final class Session {
                     UrlRequest r = c.request;
                     attemptFailed(c, "stalled", 0);
                     r.cancel();
+                } else if (c.request != null && i == readChunk && earlyRetryDue(c, now)) {
+                    // Replace this attempt, not the entire range. A silent first request may
+                    // still be waiting for headers, so this isn't a rejection by the server.
+                    UrlRequest old = c.request;
+                    c.request = null;
+                    active--;
+                    old.cancel();
+                    c.earlyRetried = true;
+                    retries++;
+                    startAttempt(c);
                 }
             }
         }
+    }
+
+    /** Only accelerate a real gap in the bytes requested by the player. Holds lock. */
+    private boolean earlyRetryDue(Chunk c, long now) {
+        if (earlyRetryMs == 0 || threads == 1 || waitingSince < 0 || c.earlyRetried
+                || c.attempts >= MAX_ATTEMPTS || failure != null || c.filled > readOffset
+                || now - Math.max(waitingSince, c.lastProgress) < earlyRetryMs) return false;
+        // Headers alone aren't evidence. A later chunk must have completed during this
+        // pause or still be receiving bytes. If the whole network stopped, wait as usual.
+        for (int i = readChunk + 1; i < nextToStart; i++) {
+            Chunk later = chunks[i];
+            if (later.done && later.doneAt >= c.lastProgress) return true;
+            if (later.received > 0 && later.lastProgress > c.lastProgress
+                    && now - later.lastProgress < earlyRetryMs) return true;
+        }
+        return false;
     }
 
     // endregion
@@ -367,7 +402,7 @@ final class Session {
                 buffer.get(chunk.data, chunk.filled, n);
                 chunk.filled += n;
                 chunk.received += n;
-                chunk.lastProgress = SystemClock.elapsedRealtime();
+                if (n > 0) chunk.lastProgress = SystemClock.elapsedRealtime();
                 if (chunk.index == readChunk) Session.this.notifyAll();
             }
             buffer.clear();
@@ -411,6 +446,7 @@ final class Session {
         int filled;
         boolean done;
         int attempts;
+        boolean earlyRetried;
         UrlRequest request;
         /** Bytes the current attempt asked for, and has received. */
         int expected;

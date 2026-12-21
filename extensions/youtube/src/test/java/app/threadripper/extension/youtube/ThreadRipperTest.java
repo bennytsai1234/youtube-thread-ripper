@@ -6,6 +6,7 @@ import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.net.Uri;
+import android.os.SystemProperties;
 
 import org.junit.After;
 import org.junit.Test;
@@ -44,6 +45,7 @@ public class ThreadRipperTest {
     @After public void close() {
         ThreadRipper.close(video);
         ThreadRipper.close(audio);
+        SystemProperties.settings.clear();
     }
 
     private static FutureTask<Long> open(Source source, long start) {
@@ -146,6 +148,20 @@ public class ThreadRipperTest {
         assertInterrupted(read);
         assertTrue(first.cancelled);
         first.send(new byte[]{1});
+        assertTrue(video.engine.sent.isEmpty());
+    }
+
+    @Test(timeout = 5000)
+    public void disabledAndIneligibleRequestsStayNative() throws Exception {
+        for (Spec spec : new Spec[]{
+                new Spec(FakeCronet.URL + "&sabr=1", 0, MIB),
+                new Spec(FakeCronet.URL + "&live=1", 0, MIB),
+                new Spec(FakeCronet.URL, 0, MIB - 1),
+                new Spec(FakeCronet.URL, 0, -1)}) {
+            assertEquals(ThreadRipper.NOT_HANDLED, ThreadRipper.open(video, spec));
+        }
+        SystemProperties.settings.put("enabled", "false");
+        assertEquals(ThreadRipper.NOT_HANDLED, ThreadRipper.open(video, new Spec(FakeCronet.URL, 0, MIB)));
         assertTrue(video.engine.sent.isEmpty());
     }
 
