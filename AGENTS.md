@@ -42,6 +42,7 @@ Single-context: `GLOSSARY.md` and `docs/adr/` at the root. See `docs/agents/doma
 
 ## Gotchas
 
+- Do not launch the app with `adb shell monkey -p <pkg> ... 1`: the one injected event can be a rotation event and it turned the phone's portrait lock off. Use `adb shell am start -n app.morphe.android.youtube/.morphe_black_1` (resolve with `cmd package resolve-activity --brief`).
 - Stopping a background task in this Windows/Git Bash setup does not kill child scripts; an orphaned A/B loop kept writing settings and mislabeled rounds. Check `ps -ef` and kill leftovers before a new run.
 - The emulator's network latency drifted from ~20 ms to 150–500 ms while the host stayed at 16 ms, and throttling (`emu network speed`) has no effect: use it for LoadControl logic, not for download speed or startup time.
 - On the phone logcat's monotonic clock and /proc/uptime differ (sleep); align them with the TRSYNC line.
