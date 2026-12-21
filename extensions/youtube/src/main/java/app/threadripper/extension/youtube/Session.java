@@ -73,7 +73,7 @@ final class Session {
     private int readOffset;
     private boolean closed;
     private IOException failure;
-    /** HTTP status of the first response, or -1 if it failed without one. 0 = not yet known. */
+    /** Validated response of chunk zero, or -1 on failure without an HTTP error. 0 = not yet known. */
     private int firstStatus;
     private String protocol;
     private int retries;
@@ -215,6 +215,7 @@ final class Session {
     /** Starts requests while below the thread limit and inside the read window. Holds lock. */
     private void startMore() {
         if (closed || failure != null) return;
+        if (firstStatus != 0 && (firstStatus < 200 || firstStatus >= 300)) return;
         // Resume chunks that need a retry first: they are earlier in the file than new ones.
         for (int i = readChunk; i < nextToStart && active < threads; i++) {
             Chunk c = chunks[i];
@@ -262,7 +263,7 @@ final class Session {
         if (closed) return;
         if (c.index == 0 && c.filled == 0 && firstStatus == 0) {
             // Nothing delivered yet: let open() hand the whole range back to the app.
-            firstStatus = status > 0 ? status : -1;
+            firstStatus = status > 0 && (status < 200 || status >= 300) ? status : -1;
             notifyAll();
             return;
         }
@@ -327,7 +328,8 @@ final class Session {
                     request.cancel();
                     return;
                 }
-                if (firstStatus == 0) {
+                // Only the range's first chunk can commit open() to serving the range.
+                if (chunk.index == 0 && firstStatus == 0) {
                     firstStatus = status;
                     protocol = info.getNegotiatedProtocol();
                     Session.this.notifyAll();
