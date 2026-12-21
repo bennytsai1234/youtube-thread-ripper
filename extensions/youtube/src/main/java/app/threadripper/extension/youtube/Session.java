@@ -75,7 +75,7 @@ final class Session {
     private int readChunk;
     private int readOffset;
     /** Time open() or read() started waiting for the current chunk. -1 between reads. */
-    private volatile long waitingSince = -1;
+    private long waitingSince = -1;
     private boolean closed;
     private IOException failure;
     /** Validated response of chunk zero, or -1 on failure without an HTTP error. 0 = not yet known. */
@@ -170,10 +170,7 @@ final class Session {
                     return n;
                 }
                 // A later chunk's failure only matters once this chunk can make no more progress.
-                if (failure != null && c.request == null && !c.done) {
-                    waitingSince = -1;
-                    throw failure;
-                }
+                if (failure != null && c.request == null && !c.done) throw failure;
                 if (waitingSince < 0) waitingSince = SystemClock.elapsedRealtime();
                 try {
                     wait(1000);
@@ -192,12 +189,6 @@ final class Session {
         if (closed) throw new InterruptedIOException("ThreadRipper session closed");
     }
 
-    /** The loader is waiting for headers or for the next contiguous byte. */
-    boolean blocked(long now) {
-        long since = waitingSince;
-        return since >= 0 && now - since >= PathHealth.BLOCKED_MS;
-    }
-
     void close() {
         close(false);
     }
@@ -206,7 +197,6 @@ final class Session {
         synchronized (this) {
             if (closed) return;
             closed = true;
-            waitingSince = -1;
             if (watchdog != null) watchdog.cancel(false);
             for (Chunk c : chunks) {
                 if (c.request != null) {

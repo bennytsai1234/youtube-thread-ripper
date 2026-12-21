@@ -67,6 +67,31 @@ public class PathHealthTest {
         assertTrue(path.probe(4 * SECOND));
         urgent = false;
         assertFalse(path.failed(5 * SECOND));
+        assertFalse("both checks came too early", path.failed(9 * SECOND));
+        assertTrue(path.probe(9 * SECOND));
+        assertFalse(path.failed(13 * SECOND - 1));
+        assertTrue(path.failed(13 * SECOND));
+    }
+
+    @Test public void normalProbeCanSeeRecoveryAfterASeekToCachedVideo() {
+        urgent = true;
+        path.sent(SECOND);
+        assertTrue(path.probe(3 * SECOND));
+        assertTrue(path.probe(4 * SECOND));
+        urgent = false;
+        assertTrue(path.probe(5 * SECOND));
+        assertFalse(path.probe(6 * SECOND));
+        path.answered();
+        assertFalse(path.failed(9 * SECOND));
+    }
+
+    @Test public void aLateRetryCanStandInForTheNormalProbe() {
+        urgent = true;
+        path.sent(SECOND);
+        assertTrue(path.probe(3 * SECOND));
+        assertTrue(path.probe(5 * SECOND));
+        urgent = false;
+        assertFalse(path.probe(6 * SECOND));
         assertFalse(path.failed(9 * SECOND - 1));
         assertTrue(path.failed(9 * SECOND));
     }

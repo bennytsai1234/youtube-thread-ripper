@@ -2,6 +2,7 @@ package app.threadripper.patches.youtube.warp
 
 import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.patch.document
+import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.threadripper.patches.youtube.Constants.COMPATIBILITY_YOUTUBE
 import app.threadripper.patches.youtube.settings.settingsResourcePatch
@@ -43,6 +44,8 @@ val warpPatch = patch(
     dependsOn(settingsResourcePatch, warpServicePatch)
 
     execute {
+        val loop = PlaybackLoopFingerprint.method
+        hookPlaybackUpdates(mutableClassDefBy(loop.definingClass), loop)
         MainActivityOnCreateFingerprint.method.addInstruction(
             0,
             // Range form: p0 is a high register (v24 in 21.16.256), beyond the v0-v15 of { p0 }.
