@@ -72,7 +72,7 @@ final class WireGuard {
     private final Tun tun;
     private volatile byte[] query;
     private boolean verified;
-    private final PathHealth health = new PathHealth();
+    private final PathHealth health = new PathHealth(Preload::playbackBlocked);
 
     boolean unresponsive() {
         return health.failed(System.nanoTime());

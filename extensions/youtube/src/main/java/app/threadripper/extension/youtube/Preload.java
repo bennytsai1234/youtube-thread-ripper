@@ -18,6 +18,13 @@ public final class Preload {
     private static boolean lastOriginal;
     private static boolean lastResult;
 
+    static final PlaybackBuffer buffer = new PlaybackBuffer();
+
+    static boolean playbackBlocked() {
+        long now = SystemClock.elapsedRealtime();
+        return buffer.atRisk(now) && ThreadRipper.blocked(now);
+    }
+
     private Preload() {
     }
 
@@ -36,6 +43,11 @@ public final class Preload {
             boolean result = decision;
             if (!decision && bufferedUs < config.preloadUs && allocatedBytes < config.preloadCapBytes) {
                 result = true;
+            }
+            if (config.warp && config.enabled && result && bufferedUs >= 0) {
+                buffer.sample(SystemClock.elapsedRealtime(), bufferedUs / 1000, speed);
+            } else {
+                buffer.reset();
             }
             if (config.log) log(decision, result, allocatedBytes, byteLimit, bufferedUs, speed);
             return result;

@@ -1,5 +1,7 @@
 package app.threadripper.extension.youtube;
 
+import android.os.SystemClock;
+
 /**
  * Injection points in the app's LoadControl.shouldStartPlayback ({@code anxl.f(dmw)} in
  * 21.35.448, {@code alkg.g(cus)} in 21.16.256). In 21.16.256 the app started the first playback
@@ -30,6 +32,11 @@ public final class StallRecovery {
         long[] c = current.get();
         c[0] = buffered;
         c[1] = rebuffering ? 1 : 0;
+        if (rebuffering && buffered >= 0 && buffered < PathHealth.NORMAL_WAIT_MS * 1000) {
+            Preload.buffer.rebuffer(SystemClock.elapsedRealtime(), buffered / 1000);
+        } else {
+            Preload.buffer.reset();
+        }
     }
 
     /**

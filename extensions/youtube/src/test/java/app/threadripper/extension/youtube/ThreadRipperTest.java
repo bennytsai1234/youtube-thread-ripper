@@ -1,11 +1,13 @@
 package app.threadripper.extension.youtube;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import android.net.Uri;
+import android.os.SystemClock;
 import android.os.SystemProperties;
 
 import org.chromium.net.CronetException;
@@ -61,6 +63,59 @@ public class ThreadRipperTest {
         ExecutionException error = assertThrows(ExecutionException.class,
                 () -> operation.get(2, TimeUnit.SECONDS));
         assertTrue(error.getCause().toString(), error.getCause() instanceof InterruptedIOException);
+    }
+
+    private static void awaitBlocked(long later) throws InterruptedException {
+        long limit = SystemClock.elapsedRealtime() + 1000;
+        while (!ThreadRipper.blocked(later) && SystemClock.elapsedRealtime() < limit) Thread.sleep(5);
+        assertTrue(ThreadRipper.blocked(later));
+    }
+
+    @Test(timeout = 7000)
+    public void fastFailoverRequiresPlayerPressureAndABlockedMediaRequestTogether() throws Exception {
+        SystemProperties.settings.put("warp", "true");
+        Config.get();
+        StallRecovery.enter(0, false);
+        FutureTask<Long> opening = open(video, 0);
+        FakeCronet.Request request = video.engine.next();
+        awaitBlocked(SystemClock.elapsedRealtime() + 5000);
+        Thread.sleep(PathHealth.BLOCKED_MS + 50);
+        assertFalse("startup is not a stall", Preload.playbackBlocked());
+        Preload.shouldContinueLoading(true, 0, MIB, 14000000L, 2f);
+        Preload.shouldContinueLoading(true, 0, MIB, 13500000L, 2f);
+        assertTrue(Preload.playbackBlocked());
+        StallRecovery.enter(0, false);
+        assertFalse("seek", Preload.playbackBlocked());
+        StallRecovery.enter(0, true);
+        assertTrue("player explicitly rebuffering", Preload.playbackBlocked());
+        request.respond(200);
+        assertEquals(MIB, opening.get(2, TimeUnit.SECONDS).longValue());
+        assertFalse("no pending read after headers", Preload.playbackBlocked());
+        StallRecovery.enter(0, false);
+    }
+
+    @Test(timeout = 6000)
+    public void cancelledOrSatisfiedReadsNoLongerAskForFasterPathChecks() throws Exception {
+        FutureTask<Long> opening = open(video, 0);
+        FakeCronet.Request request = video.engine.next();
+        long later = SystemClock.elapsedRealtime() + 5000;
+        awaitBlocked(later);
+        assertFalse(ThreadRipper.blocked(SystemClock.elapsedRealtime()));
+        request.respond(200);
+        assertEquals(MIB, opening.get(2, TimeUnit.SECONDS).longValue());
+        assertFalse("prefetch is not a player read", ThreadRipper.blocked(later));
+        FutureTask<Integer> reading = new FutureTask<>(() -> ThreadRipper.read(video, new byte[1], 0, 1));
+        new Thread(reading).start();
+        awaitBlocked(later);
+        request.send(new byte[]{42});
+        assertEquals(1, reading.get(2, TimeUnit.SECONDS).intValue());
+        assertFalse(ThreadRipper.blocked(later));
+        FutureTask<Long> next = open(video, 4L * MIB);
+        video.engine.next();
+        awaitBlocked(later);
+        ThreadRipper.close(video);
+        assertInterrupted(next);
+        assertFalse(ThreadRipper.blocked(later));
     }
 
     @Test(timeout = 5000)

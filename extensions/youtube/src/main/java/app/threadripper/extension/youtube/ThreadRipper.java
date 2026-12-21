@@ -27,6 +27,15 @@ public final class ThreadRipper {
 
     private static final Map<Object, Opening> sessions = new WeakHashMap<>();
 
+    static boolean blocked(long now) {
+        synchronized (sessions) {
+            for (Opening opening : sessions.values()) {
+                if (opening.session != null && opening.session.blocked(now)) return true;
+            }
+            return false;
+        }
+    }
+
     private ThreadRipper() {
     }
 
