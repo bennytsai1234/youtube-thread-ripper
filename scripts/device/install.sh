@@ -18,9 +18,19 @@ MPP="$REPO/patches/build/libs/patches-$VERSION.mpp"
 mkdir -p "$L/build"
 OUT="$L/build/tr-$VERSION.apk"
 rm -f "$OUT"
+LOG="$L/build/tr-$VERSION.log"
+STATUS=0
 "$JDK/bin/java" -jar "$L/tools/morphe-desktop-2.8.0-all.jar" patch -p "$L/patches-2.6.0.mpp" -p "$MPP" \
   --keystore "$L/Morphe.keystore" --keystore-entry-alias Morphe --keystore-entry-password Morphe \
-  -o "$OUT" -t "$L/build/tmp" "$L/youtube-21.35.448.apk" > "$L/build/tr-$VERSION.log" 2>&1 || true
-grep -i -E "Applied:|SEVERE|fail|Saved" "$L/build/tr-$VERSION.log" || true
+  -o "$OUT" -t "$L/build/tmp" "$L/youtube-21.35.448.apk" > "$LOG" 2>&1 || STATUS=$?
+grep -E "Applied: (Multi-connection video download|Video buffer preload|Stall recovery|Cloudflare WARP while open)$|SEVERE|Saved" "$LOG" || true
+# Install only a complete build: patcher succeeded, nothing SEVERE, all four of our patches applied.
+if [ "$STATUS" -ne 0 ] || grep -q SEVERE "$LOG"; then
+  echo "Patching failed (exit $STATUS), see $LOG" >&2
+  exit 1
+fi
+for p in "Multi-connection video download" "Video buffer preload" "Stall recovery" "Cloudflare WARP while open"; do
+  grep -q "Applied: $p\$" "$LOG" || { echo "Not applied: $p, see $LOG" >&2; exit 1; }
+done
 test -f "$OUT"
 adb install -r "$OUT"
