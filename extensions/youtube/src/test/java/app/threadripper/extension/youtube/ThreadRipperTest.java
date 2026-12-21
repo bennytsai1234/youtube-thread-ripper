@@ -8,6 +8,7 @@ import static org.junit.Assert.assertTrue;
 import android.net.Uri;
 import android.os.SystemProperties;
 
+import org.chromium.net.CronetException;
 import org.junit.After;
 import org.junit.Test;
 
@@ -46,6 +47,7 @@ public class ThreadRipperTest {
         ThreadRipper.close(video);
         ThreadRipper.close(audio);
         SystemProperties.settings.clear();
+        android.util.Log.lines.clear();
     }
 
     private static FutureTask<Long> open(Source source, long start) {
@@ -149,6 +151,52 @@ public class ThreadRipperTest {
         assertTrue(first.cancelled);
         first.send(new byte[]{1});
         assertTrue(video.engine.sent.isEmpty());
+    }
+
+    @Test(timeout = 5000)
+    public void nativePlaybackAndBufferGrowthDoNotCountAsDelivery() throws Exception {
+        SystemProperties.settings.put("log", "true");
+        Spec nativeSpec = new Spec(FakeCronet.URL + "&sabr=1&sig=private", 0, MIB);
+        assertEquals(ThreadRipper.NOT_HANDLED, ThreadRipper.open(video, nativeSpec));
+        Preload.shouldContinueLoading(false, 1000, 2000, 100_000_000L, 1);
+        assertTrue(android.util.Log.lines.stream().noneMatch(s -> s.startsWith("Closed ")));
+        FutureTask<Long> opening = open(video, 0);
+        FakeCronet.Request request = video.engine.next();
+        request.respond(200);
+        opening.get(2, TimeUnit.SECONDS);
+        request.send(new byte[]{1, 2, 3});
+        ThreadRipper.close(video);
+        ThreadRipper.close(video);
+        assertEquals(1, android.util.Log.lines.stream().filter(s -> s.startsWith("Closed ")).count());
+        String summary = android.util.Log.lines.stream().filter(s -> s.startsWith("Closed ")).findFirst().get();
+        assertTrue(summary, summary.contains("outcome=cancelled"));
+        assertTrue(summary, summary.contains("no delivery (0 B)"));
+        assertTrue(summary, !summary.contains("Mbps"));
+        assertTrue(android.util.Log.lines.stream().noneMatch(s ->
+                s.contains("delivered ") || s.contains("private") || s.contains("https://")));
+    }
+
+    @Test(timeout = 5000)
+    public void aCronetFailureDoesNotLogASignedUrl() throws Exception {
+        SystemProperties.settings.put("log", "true");
+        FutureTask<Long> opening = open(video, 0);
+        FakeCronet.Request request = video.engine.next();
+        request.respond(200);
+        opening.get(2, TimeUnit.SECONDS);
+        CronetException error = new CronetException(FakeCronet.URL + "&sig=private", null) { };
+        request.callback.onFailed(request, request.info, error);
+        ThreadRipper.close(video);
+        assertTrue(android.util.Log.lines.stream().anyMatch(s -> s.startsWith("Retry chunk")));
+        assertTrue(android.util.Log.lines.stream().noneMatch(s -> s.contains("private") || s.contains("https://")));
+    }
+
+    @Test(timeout = 5000)
+    public void noDetailedLogByDefault() throws Exception {
+        FutureTask<Long> opening = open(video, 0);
+        video.engine.next().respond(200);
+        opening.get(2, TimeUnit.SECONDS);
+        ThreadRipper.close(video);
+        assertTrue(android.util.Log.lines.stream().noneMatch(s -> s.startsWith("Closed ") || s.startsWith("Open ")));
     }
 
     @Test(timeout = 5000)

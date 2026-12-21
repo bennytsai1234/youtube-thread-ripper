@@ -64,12 +64,14 @@ final class Session {
     private final long length;
     private final int threads;
     private final int earlyRetryMs;
+    private final boolean log;
     private final int window;
     private final Chunk[] chunks;
 
     // All mutable state below is guarded by "this".
     private int nextToStart;
     private int active;
+    private int peakActive;
     private int readChunk;
     private int readOffset;
     /** Time open() or read() started waiting for the current chunk. -1 between reads. */
@@ -80,6 +82,10 @@ final class Session {
     private int firstStatus;
     private String protocol;
     private int retries;
+    private int earlyRetries;
+    private long earlyWaitMs;
+    private int resumed;
+    private long resumeMs;
     private long delivered;
     private final long openedAt = SystemClock.elapsedRealtime();
     /** Milliseconds after open until the first byte of the range and until its first chunk was complete. */
@@ -95,6 +101,7 @@ final class Session {
         this.length = length;
         this.threads = config.threads;
         this.earlyRetryMs = config.earlyRetryMs;
+        this.log = config.log;
         this.window = config.threads * 2;
         int count = (int) ((length + config.chunkBytes - 1) / config.chunkBytes);
         chunks = new Chunk[count];
@@ -135,7 +142,7 @@ final class Session {
             if (firstStatus >= 200 && firstStatus < 300) return true;
         }
         Log.d("First response " + firstStatus + ", leaving range to the app");
-        close();
+        close(true);
         return false;
     }
 
@@ -183,6 +190,10 @@ final class Session {
     }
 
     void close() {
+        close(false);
+    }
+
+    private void close(boolean fallback) {
         synchronized (this) {
             if (closed) return;
             closed = true;
@@ -196,10 +207,17 @@ final class Session {
             }
             notifyAll();
         }
+        if (!log) return;
         long ms = Math.max(1, SystemClock.elapsedRealtime() - openedAt);
-        Log.d("Closed " + (start) + "+" + length + ": delivered " + delivered + " B in " + ms + " ms = "
-                + (delivered * 8 / ms / 1000) + " Mbps, chunks " + chunks.length + ", threads " + threads
-                + ", retries " + retries + ", " + protocol + ", first byte " + firstByteMs + " ms, first chunk "
+        String outcome = fallback ? "native" : delivered == length ? "complete" : failure != null ? "failed" : "cancelled";
+        // freeze-report counts only "delivered N B in M ms". No read means no speed sample,
+        // even when Cronet downloaded bytes or the player's buffer grew at the same time.
+        String transfer = delivered == 0 ? "no delivery (0 B) in " + ms + " ms"
+                : "delivered " + delivered + " B in " + ms + " ms = " + (delivered * 8 / ms / 1000) + " Mbps";
+        Log.i("Closed " + start + "+" + length + ": " + transfer + ", chunks " + chunks.length + ", threads " + threads
+                + ", retries " + retries + ", outcome=" + outcome + ", peak=" + peakActive
+                + ", early=" + earlyRetries + ", earlyWaitMs=" + earlyWaitMs + ", resumed=" + resumed
+                + ", resumeMs=" + resumeMs + ", " + protocol + ", first byte " + firstByteMs + " ms, first chunk "
                 + firstChunkMs + " ms, slowest" + slowestChunks(3));
     }
 
@@ -271,12 +289,14 @@ final class Session {
         c.received = 0;
         c.lastProgress = SystemClock.elapsedRealtime();
         active++;
+        peakActive = Math.max(peakActive, active);
         request.start();
     }
 
     /** The attempt ended without completing the chunk. Holds lock. */
     private void attemptFailed(Chunk c, String reason, int status) {
         c.request = null;
+        c.earlyStartedAt = -1;
         active--;
         if (closed) return;
         if (c.index == 0 && c.filled == 0 && firstStatus == 0) {
@@ -314,6 +334,9 @@ final class Session {
                     active--;
                     old.cancel();
                     c.earlyRetried = true;
+                    c.earlyStartedAt = now;
+                    earlyRetries++;
+                    earlyWaitMs += now - waitingSince;
                     retries++;
                     startAttempt(c);
                 }
@@ -402,7 +425,14 @@ final class Session {
                 buffer.get(chunk.data, chunk.filled, n);
                 chunk.filled += n;
                 chunk.received += n;
-                if (n > 0) chunk.lastProgress = SystemClock.elapsedRealtime();
+                if (n > 0) {
+                    chunk.lastProgress = SystemClock.elapsedRealtime();
+                    if (chunk.earlyStartedAt >= 0) {
+                        resumed++;
+                        resumeMs += chunk.lastProgress - chunk.earlyStartedAt;
+                        chunk.earlyStartedAt = -1;
+                    }
+                }
                 if (chunk.index == readChunk) Session.this.notifyAll();
             }
             buffer.clear();
@@ -431,7 +461,8 @@ final class Session {
         public void onFailed(UrlRequest request, UrlResponseInfo info, CronetException error) {
             synchronized (Session.this) {
                 if (!current(request)) return;
-                attemptFailed(chunk, String.valueOf(error.getMessage()),
+                // Cronet exception messages can contain the signed media URL.
+                attemptFailed(chunk, error.getClass().getSimpleName(),
                         info == null ? 0 : info.getHttpStatusCode());
             }
         }
@@ -447,6 +478,7 @@ final class Session {
         boolean done;
         int attempts;
         boolean earlyRetried;
+        long earlyStartedAt = -1;
         UrlRequest request;
         /** Bytes the current attempt asked for, and has received. */
         int expected;

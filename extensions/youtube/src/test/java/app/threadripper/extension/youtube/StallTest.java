@@ -36,6 +36,7 @@ public class StallTest {
     @After public void close() {
         if (session != null) session.close();
         SystemProperties.settings.clear();
+        android.util.Log.lines.clear();
     }
 
     private void start() throws Exception {
@@ -84,6 +85,7 @@ public class StallTest {
 
     @Test(timeout = 7000)
     public void retriesOnlyMissingBytesOnceAndIgnoresALateCancelledRead() throws Exception {
+        SystemProperties.settings.put("log", "true");
         open();
         byte[] prefix = {1, 2, 3};
         first.send(prefix);
@@ -110,6 +112,13 @@ public class StallTest {
         assertArrayEquals(expected, waiting.get(2, TimeUnit.SECONDS));
         assertEquals(-1, session.read(new byte[1], 0, 1));
         assertTrue(net.sent.isEmpty());
+        session.close();
+        String summary = android.util.Log.lines.stream().filter(s -> s.startsWith("Closed ")).findFirst().get();
+        assertTrue(summary, summary.contains("delivered 131072 B in "));
+        assertTrue(summary, summary.contains("outcome=complete"));
+        assertTrue(summary, summary.contains("peak=2"));
+        assertTrue(summary, summary.contains("early=1"));
+        assertTrue(summary, summary.matches(".*earlyWaitMs=[1-9][0-9]+, resumed=1, resumeMs=[1-9][0-9]+.*"));
     }
 
     @Test(timeout = 6000)

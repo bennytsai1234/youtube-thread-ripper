@@ -79,7 +79,7 @@ public final class ThreadRipper {
                     Log.d("No CronetEngine in " + dataSource.getClass().getName());
                 }
             } else if (config.log && request != null) {
-                Log.i("Native " + request.method + " " + request.uri.getHost() + request.uri.getPath()
+                Log.i("Native " + request.method + " " + request.uri.getHost()
                         + " itag=" + request.uri.getQueryParameter("itag") + " c=" + request.uri.getQueryParameter("c")
                         + " " + request.position + "+" + request.length);
             }
