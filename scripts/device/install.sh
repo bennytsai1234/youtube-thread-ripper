@@ -23,6 +23,8 @@ STATUS=0
 "$JDK/bin/java" -jar "$L/tools/morphe-desktop-2.8.0-all.jar" patch -p "$L/patches-2.6.0.mpp" -p "$MPP" \
   --keystore "$L/Morphe.keystore" --keystore-entry-alias Morphe --keystore-entry-password Morphe \
   -o "$OUT" -t "$L/build/tmp" "$L/youtube-21.35.448.apk" > "$LOG" 2>&1 || STATUS=$?
+# The Windows JVM writes CRLF; strip it so the line-end anchors below work with any grep.
+tr -d '\r' < "$LOG" > "$LOG.txt" && mv "$LOG.txt" "$LOG"
 grep -E "Applied: (Multi-connection video download|Video buffer preload|Stall recovery|Cloudflare WARP while open)$|SEVERE|Saved" "$LOG" || true
 # Install only a complete build: patcher succeeded, nothing SEVERE, all four of our patches applied.
 if [ "$STATUS" -ne 0 ] || grep -q SEVERE "$LOG"; then

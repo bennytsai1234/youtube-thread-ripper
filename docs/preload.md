@@ -12,7 +12,7 @@ Both patches hook the app's media3 LoadControl.
 
 ## Stall recovery (LoadControl.shouldStartPlayback)
 
-`Stall recovery` hooks LoadControl.shouldStartPlayback (`anxl.f(dmw)` in 21.35.448, `alkg.g(cus)` in 21.16.256; fingerprint string `ssp.`). In 21.16.256 the app started the first playback at 1.6 s buffered and resumed after a stall at 5 s (server defaults `ahpq.o()`/`q()`, 1600/5000 ms); playback speed is not used. In 21.35.448 the same thresholds come from the player config (`anxl.b()` sets them from `ajzx.p()`/`r()`, constructor defaults 2.5 s/5 s); not measured on 21.35.448 yet. The option lowers only the resume threshold; the first start is left unchanged (`docs/adr/0007-first-start-threshold-unchanged.md`).
+`Stall recovery` hooks LoadControl.shouldStartPlayback (`anxl.f(dmw)` in 21.35.448, `alkg.g(cus)` in 21.16.256; fingerprint string `ssp.`). In 21.16.256 the app started the first playback at 1.6 s buffered and resumed after a stall at 5 s (server defaults `ahpq.o()`/`q()`, 1600/5000 ms); playback speed is not used. 21.35.448 has the same mechanism (constructor defaults 2.5 s/5 s, replaced in `anxl.b()` by `ajzx.p()`/`r()` from the player config, as `alkg` did with `ahpq.o()`/`q()`); the values were not measured on 21.35.448. The option lowers only the resume threshold; the first start is left unchanged (`docs/adr/0007-first-start-threshold-unchanged.md`).
 
 The parameter register is reused as a local inside the method (reading p1 at the returns failed verification), so the parameters are read at the method start into a ThreadLocal and the returns only pass the decision.
 

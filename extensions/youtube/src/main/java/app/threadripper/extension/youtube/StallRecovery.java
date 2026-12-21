@@ -3,8 +3,8 @@ package app.threadripper.extension.youtube;
 /**
  * Injection points in the app's LoadControl.shouldStartPlayback ({@code anxl.f(dmw)} in
  * 21.35.448, {@code alkg.g(cus)} in 21.16.256). In 21.16.256 the app started the first playback
- * once 1.6 s of video was buffered but, after a stall, waited for 5 s (server defaults; 21.35.448
- * takes them from the player config). When enabled, playback resumes after a stall once
+ * once 1.6 s of video was buffered but, after a stall, waited for 5 s (from the player config,
+ * the same way in 21.35.448). When enabled, playback resumes after a stall once
  * {@code rebuffer_ms} is buffered. It only ever turns "wait" into "start"; it never delays playback.
  *
  * {@link #enter} runs at the start of the method, where the parameter register still holds the
