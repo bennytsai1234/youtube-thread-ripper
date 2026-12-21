@@ -56,7 +56,7 @@ Published as a Morphe patch source: Morphe Manager reads `patches-bundle.json` f
 The repo is public but for the maintainer's own use: do not list it (awesome-morphe and similar), open issues/PRs upstream, or announce it anywhere unless the maintainer asks.
 
 1. Bump `version` in `gradle.properties`, build (`./gradlew buildAndroid`), and check the patch on the device.
-2. Update `patches-bundle.json` (`version`, `created_at`, `description`, `download_url` = `https://github.com/bennytsai1234/youtube-thread-ripper/releases/download/v<version>/patches-<version>.mpp`).
+2. Update `patches-bundle.json` (`version`, `created_at` in UTC without a zone suffix (Manager reads it as UTC; local time shows the release as hours in the future), `description`, `download_url` = `https://github.com/bennytsai1234/youtube-thread-ripper/releases/download/v<version>/patches-<version>.mpp`).
 3. Commit, tag `v<version>`, push, then `gh release create v<version> patches/build/libs/patches-<version>.mpp`.
 
 Not done yet: CI release automation and checks on YouTube versions other than 21.35.448 (21.46+ can make media requests native, past the hooks: `docs/download.md`).
