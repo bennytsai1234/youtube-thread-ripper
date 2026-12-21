@@ -72,5 +72,10 @@ final class FakeCronet extends CronetEngine {
             };
             callback.onResponseStarted(this, info);
         }
+
+        void send(byte[] data) throws Exception {
+            buffer.put(data);
+            callback.onReadCompleted(this, info, buffer);
+        }
     }
 }

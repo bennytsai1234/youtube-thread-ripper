@@ -109,11 +109,12 @@ final class Session {
      */
     boolean open() throws InterruptedIOException {
         synchronized (this) {
+            checkCancelled();
             startMore();
             watchdog = WATCHDOG.scheduleWithFixedDelay(this::checkStalls, 1, 1, TimeUnit.SECONDS);
             long deadline = SystemClock.elapsedRealtime() + FIRST_RESPONSE_MS;
             try {
-                while (firstStatus == 0) {
+                while (!closed && firstStatus == 0) {
                     long left = deadline - SystemClock.elapsedRealtime();
                     if (left <= 0) break;
                     wait(left);
@@ -123,6 +124,7 @@ final class Session {
                 Thread.currentThread().interrupt();
                 throw new InterruptedIOException();
             }
+            checkCancelled();
             if (firstStatus >= 200 && firstStatus < 300) return true;
         }
         Log.d("First response " + firstStatus + ", leaving range to the app");
@@ -135,7 +137,7 @@ final class Session {
         if (length == 0) return 0;
         synchronized (this) {
             while (true) {
-                if (closed) throw new IOException("ThreadRipper session closed");
+                checkCancelled();
                 if (readChunk >= chunks.length) return -1;
                 Chunk c = chunks[readChunk];
                 int available = c.filled - readOffset;
@@ -157,11 +159,18 @@ final class Session {
                 try {
                     wait(1000);
                 } catch (InterruptedException ex) {
+                    close();
                     Thread.currentThread().interrupt();
                     throw new InterruptedIOException();
                 }
             }
         }
+    }
+
+    /** A loader interrupt can race a successful response or arrive before the first wait. */
+    private void checkCancelled() throws InterruptedIOException {
+        if (Thread.currentThread().isInterrupted()) close();
+        if (closed) throw new InterruptedIOException("ThreadRipper session closed");
     }
 
     void close() {
@@ -309,7 +318,9 @@ final class Session {
 
         @Override
         public void onRedirectReceived(UrlRequest request, UrlResponseInfo info, String newLocationUrl) {
-            request.followRedirect();
+            synchronized (Session.this) {
+                if (current(request)) request.followRedirect();
+            }
         }
 
         @Override
