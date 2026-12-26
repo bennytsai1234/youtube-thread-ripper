@@ -15,5 +15,12 @@ if (( $# )); then
     python3 -B "$root/scripts/check_apk.py" "$@"
 fi
 cd "$root"
+# The wrapper can download its distribution before Gradle sees --offline.
+dist=$(sed -nE 's|^distributionUrl=.*/(gradle-[^/]+)\.zip$|\1|p' gradle/wrapper/gradle-wrapper.properties)
+cache=${GRADLE_USER_HOME:-"$HOME/.gradle"}/wrapper/dists
+if [[ -z $dist ]] || ! compgen -G "$cache/$dist/*/$dist.zip.ok" >/dev/null; then
+    echo "Missing cached $dist. Prepare the Gradle distribution and dependencies first (README, Local tests)." >&2
+    exit 1
+fi
 timeout 30 python3 -B scripts/test_check_apk.py
 exec ./gradlew --offline --no-daemon --max-workers=2 "${tasks[@]}"
