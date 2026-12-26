@@ -12,6 +12,16 @@ BADGING = PACKAGE + "\nminSdkVersion:'29'\nmaxSdkVersion:'36'\n"
 
 
 class ApkTest(unittest.TestCase):
+    def test_build_tools_37_recognizes_signers_and_ignores_source_stamps(self):
+        cert = " certificate SHA-256 digest: "
+        stamp = "Source Stamp Signer:" + cert + "b" * 64
+        for signer in ("V2 Signer:", "V3.0 Signer:",
+                       "V3.1 Signer: (minSdkVersion=33, maxSdkVersion=2147483647)"):
+            line = signer + cert + "a" * 64 + "\n" + stamp
+            self.assertEqual(metadata(BADGING, line).signers, {"a" * 64})
+        with self.assertRaises(ValueError):
+            metadata(BADGING, stamp)
+
     def test_supported_version_and_same_signer_update_at_api_boundaries(self):
         candidate = metadata(BADGING, SIGNER)
         old = metadata(BADGING.replace("minSdkVersion", "sdkVersion")

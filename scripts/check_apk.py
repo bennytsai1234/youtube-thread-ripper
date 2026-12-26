@@ -26,8 +26,12 @@ def metadata(badging: str, certificates: str) -> Apk:
     # Build Tools 37 prints minSdkVersion, older versions print sdkVersion.
     minimum = sdk.get("minSdkVersion", sdk.get("sdkVersion", ""))
     maximum = sdk.get("maxSdkVersion")
-    signers = frozenset(s.lower() for s in re.findall(
-        r"^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})$", certificates, re.M))
+    # Build Tools 37 includes the signing scheme and sometimes the API range.
+    # A Source Stamp identifies a distributor and cannot authorize an app update.
+    signers = frozenset(digest.lower() for digest in re.findall(
+        r"^(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?:"
+        r"(?: \(minSdkVersion=\d+, maxSdkVersion=\d+\))?)"
+        r" certificate SHA-256 digest: ([0-9a-fA-F]{64})$", certificates, re.MULTILINE))
     if (not fields.get("name") or not fields.get("versionName") or not signers
             or not fields.get("versionCode", "").isdecimal() or not minimum.isdecimal()
             or (maximum is not None and not maximum.isdecimal())):
